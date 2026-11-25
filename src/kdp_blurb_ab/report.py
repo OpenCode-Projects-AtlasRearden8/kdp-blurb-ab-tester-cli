@@ -10,6 +10,7 @@ from . import __version__
 from .models import (
     CLICHE_PENALTY_PER_100,
     HOOK_IDEAL_WORDS,
+    READABILITY_IDEAL_EASE,
     READABILITY_IDEAL_GRADE,
     SCHEMA_VERSION,
     SCORE_WEIGHTS,
@@ -130,6 +131,8 @@ def render_markdown(
     generated_at: str | None = None,
     rewrite: RewriteMetadata | None = None,
 ) -> str:
+    if not variants:
+        raise ValueError("at least one variant is required")
     timestamp = generated_at or utc_now()
     ranked = rank_variants(variants)
     winners = top_variants(variants)
@@ -171,6 +174,7 @@ def render_markdown(
         f"Readability ({SCORE_WEIGHTS['readability']:.0%})",
         [
             f"{variant.readability.score}/100<br>grade {variant.readability.grade_level}"
+            f" · ease {variant.readability.reading_ease}"
             for variant in variants
         ],
     )
@@ -231,9 +235,10 @@ def render_markdown(
             "|:--|--:|:--|:--|",
             f"| Hook length | {SCORE_WEIGHTS['hook']:.0%} | Words in the opening sentence | "
             f"{HOOK_IDEAL_WORDS[0]}-{HOOK_IDEAL_WORDS[1]} words |",
-            f"| Readability | {SCORE_WEIGHTS['readability']:.0%} | Flesch-Kincaid grade; "
-            f"sentence and syllable stats shown | Grade {READABILITY_IDEAL_GRADE[0]:g}-"
-            f"{READABILITY_IDEAL_GRADE[1]:g} |",
+            f"| Readability | {SCORE_WEIGHTS['readability']:.0%} | Flesch-Kincaid grade "
+            f"(60%) and reading ease (40%) | Grade {READABILITY_IDEAL_GRADE[0]:g}-"
+            f"{READABILITY_IDEAL_GRADE[1]:g}; ease {READABILITY_IDEAL_EASE[0]:g}-"
+            f"{READABILITY_IDEAL_EASE[1]:g} |",
             f"| Cliché density | {SCORE_WEIGHTS['cliches']:.0%} | Watchlist hits per 100 words | "
             "0 hits |",
             f"| CTA clarity | {SCORE_WEIGHTS['cta']:.0%} | Direct action phrase and placement | "
@@ -286,6 +291,8 @@ def render_json(
     generated_at: str | None = None,
     rewrite: RewriteMetadata | None = None,
 ) -> str:
+    if not variants:
+        raise ValueError("at least one variant is required")
     timestamp = generated_at or utc_now()
     ranked = rank_variants(variants)
     winners = top_variants(variants)
@@ -297,6 +304,7 @@ def render_json(
             "score_weights": SCORE_WEIGHTS,
             "hook_ideal_words": list(HOOK_IDEAL_WORDS),
             "readability_ideal_grade": list(READABILITY_IDEAL_GRADE),
+            "readability_ideal_ease": list(READABILITY_IDEAL_EASE),
             "cliche_penalty_per_100": CLICHE_PENALTY_PER_100,
         },
         "rewrite": (

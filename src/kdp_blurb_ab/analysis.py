@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from collections import Counter
 
 from .models import (
     CLICHE_PENALTY_PER_100,
     HOOK_IDEAL_WORDS,
+    READABILITY_IDEAL_EASE,
     READABILITY_IDEAL_GRADE,
     SCORE_WEIGHTS,
     ClicheHit,
@@ -24,11 +26,11 @@ from .models import (
     VariantAnalysis,
 )
 
-_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['\u2019-][A-Za-z0-9]+)*")
+_WORD_RE = re.compile(r"[^\W_]+(?:['\u2019\-\u2010-\u2015][^\W_]+)*", re.UNICODE)
 _SENTENCE_SENTINEL = "\u0001"
 _SENTENCE_ABBREVIATION_RE = re.compile(
-    r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Inc|Ltd|Co|Corp|No|Vol|Fig|approx|"
-    r"e\.g|i\.e|U\.S|U\.K)\.",
+    r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Inc|Ltd|Co|Corp|Vol|Fig|approx|"
+    r"e\.g|i\.e|a\.m|p\.m|U\.S|U\.K)\.",
     re.IGNORECASE,
 )
 _SINGLE_INITIAL_RE = re.compile(r"\b([A-Z])\.(?=\s+[A-Z])")
@@ -62,7 +64,7 @@ def split_sentences(text: str) -> list[str]:
         lambda match: match.group(1) + _SENTENCE_SENTINEL, protected
     )
 
-    parts = re.split(r"(?<=[.!?])\s+", protected)
+    parts = re.split(r"(?<=[.!?])\s+|(?<=[.!?][\"\u201d\u2019'])\s+", protected)
     sentences = [
         part.replace(_SENTENCE_SENTINEL, ".").strip()
         for part in parts
@@ -92,12 +94,23 @@ _SYLLABLE_EXCEPTIONS = {
     "creates": 2,
     "area": 3,
     "idea": 3,
+    "cafe": 2,
+    "naive": 2,
 }
 
 
 def count_syllables(word: str) -> int:
     """Estimate syllables using vowel groups and a few common English rules."""
-    cleaned = re.sub(r"[^a-z]", "", word.lower().replace("\u2019", "'"))
+    raw = word.lower().replace("\u2019", "'")
+    if not raw:
+        return 0
+    raw_last = raw[-1]
+    accented_final = raw_last in "àáâãäåèéêëìíîïòóôõöùúûüýÿ"
+    accented_plural = len(raw) >= 2 and raw[-2] in "èéêë"
+
+    normalized = unicodedata.normalize("NFKD", raw)
+    cleaned = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^a-z]", "", cleaned)
     if not cleaned:
         return 0
     if cleaned in _SYLLABLE_EXCEPTIONS:
@@ -106,12 +119,20 @@ def count_syllables(word: str) -> int:
         return 1
 
     working = cleaned
-    if working.endswith("es") and not working.endswith(("shes", "ches", "xes", "zes")):
+    if (
+        working.endswith("es")
+        and not working.endswith(("shes", "ches", "xes", "zes"))
+        and not accented_plural
+    ):
         working = working[:-2]
     elif working.endswith("ed") and len(working) > 3 and working[-3] not in "td":
         working = working[:-2]
 
-    if working.endswith("e") and not working.endswith(("le", "ee", "ye", "oe", "ue")):
+    if (
+        working.endswith("e")
+        and not working.endswith(("le", "ee", "ye", "oe", "ue"))
+        and not accented_final
+    ):
         working = working[:-1]
 
     groups = re.findall(r"[aeiouy]+", working)
@@ -127,13 +148,24 @@ def _hook_score(word_count: int) -> int:
     return max(0, 100 - (word_count - ideal_max) * 5)
 
 
-def _readability_score(grade_level: float) -> int:
-    ideal_min, ideal_max = READABILITY_IDEAL_GRADE
-    if ideal_min <= grade_level <= ideal_max:
-        return 100
-    if grade_level < ideal_min:
-        return max(0, 100 - round((ideal_min - grade_level) * 5))
-    return max(0, 100 - round((grade_level - ideal_max) * 12))
+def _readability_score(grade_level: float, reading_ease: float) -> int:
+    grade_min, grade_max = READABILITY_IDEAL_GRADE
+    if grade_min <= grade_level <= grade_max:
+        grade_score = 100
+    elif grade_level < grade_min:
+        grade_score = max(0, 100 - round((grade_min - grade_level) * 5))
+    else:
+        grade_score = max(0, 100 - round((grade_level - grade_max) * 12))
+
+    ease_min, ease_max = READABILITY_IDEAL_EASE
+    if ease_min <= reading_ease <= ease_max:
+        ease_score = 100
+    elif reading_ease < ease_min:
+        ease_score = max(0, 100 - round((ease_min - reading_ease) * 2.5))
+    else:
+        ease_score = max(0, 100 - round((reading_ease - ease_max) * 2))
+
+    return round((grade_score * 0.6) + (ease_score * 0.4))
 
 
 def analyze_hook(sentences: list[str]) -> HookResult:
@@ -164,16 +196,18 @@ def analyze_readability(text: str, sentences: list[str]) -> ReadabilityResult:
     average_syllables = syllable_count / max(1, word_count)
     reading_ease = 206.835 - (1.015 * average_sentence_words) - (84.6 * average_syllables)
     grade_level = (0.39 * average_sentence_words) + (11.8 * average_syllables) - 15.59
-    score = _readability_score(grade_level)
+    score = _readability_score(grade_level, reading_ease)
 
-    if score == 100:
+    grade_ok = READABILITY_IDEAL_GRADE[0] <= grade_level <= READABILITY_IDEAL_GRADE[1]
+    ease_ok = READABILITY_IDEAL_EASE[0] <= reading_ease <= READABILITY_IDEAL_EASE[1]
+    if grade_ok and ease_ok:
         feedback = "Sentence length and word choice land in the plain-English target."
-    elif grade_level > READABILITY_IDEAL_GRADE[1]:
+    elif grade_level > READABILITY_IDEAL_GRADE[1] or reading_ease < READABILITY_IDEAL_EASE[0]:
         feedback = (
-            "The prose reads above the target grade band; shorten sentences or simplify wording."
+            "The prose reads above the target band; shorten sentences or simplify wording."
         )
     else:
-        feedback = "The prose is very simple; check that it still sounds natural and specific."
+        feedback = "The prose is very easy; check that it still sounds natural and specific."
     return ReadabilityResult(
         reading_ease=round(reading_ease, 1),
         grade_level=round(grade_level, 1),

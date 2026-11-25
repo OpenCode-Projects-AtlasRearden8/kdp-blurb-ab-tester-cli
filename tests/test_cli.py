@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from kdp_blurb_ab import __version__
 from kdp_blurb_ab.cli import main
 
 GOOD = (
@@ -84,6 +85,31 @@ def test_cli_reads_stdin(tmp_path: Path, monkeypatch: Any, capsys: Any) -> None:
     assert data["variants"][1]["name"] == "variant-b"
 
 
+def test_cli_rejects_stdin_twice(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    _, second = _write_pair(tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(GOOD))
+    code = main(["-", "--variant-file", "B=-", str(second)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "stdin can only be used once" in captured.err
+
+
+def test_cli_variant_file_can_read_stdin(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    _, second = _write_pair(tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(GOOD))
+    code = main(["--variant-file", "A=-", str(second), "--format", "json"])
+    captured = capsys.readouterr()
+    assert code == 0
+    data = json.loads(captured.out)
+    assert data["variants"][0]["name"] == "variant-b"
+    assert data["variants"][1]["name"] == "A"
+    assert data["variants"][1]["source"] == "stdin"
+
+
 def test_cli_writes_markdown_file(tmp_path: Path, capsys: Any) -> None:
     first, second = _write_pair(tmp_path)
     output = tmp_path / "reports" / "comparison.md"
@@ -93,6 +119,35 @@ def test_cli_writes_markdown_file(tmp_path: Path, capsys: Any) -> None:
     assert captured.out == ""
     assert "Wrote" in captured.err
     assert output.read_text(encoding="utf-8").startswith("# KDP Blurb A/B Comparison")
+
+
+def test_cli_output_dash_prints_to_stdout(tmp_path: Path, capsys: Any) -> None:
+    first, second = _write_pair(tmp_path)
+    code = main([str(first), str(second), "--output", "-", "--format", "json"])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["comparison"]["winner"] == "variant-a"
+    assert captured.err == ""
+
+
+def test_cli_compares_three_variants(capsys: Any) -> None:
+    code = main(
+        [
+            "--variant",
+            f"A={GOOD}",
+            "--variant",
+            f"B={BAD}",
+            "--variant",
+            f"C={GOOD} Buy the book.",
+            "--format",
+            "json",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    data = json.loads(captured.out)
+    assert len(data["variants"]) == 3
+    assert len(data["comparison"]["ranking"]) == 3
 
 
 def test_cli_writes_both_formats(tmp_path: Path, capsys: Any) -> None:
@@ -128,6 +183,13 @@ def test_cli_rejects_bad_assignment(capsys: Any) -> None:
     captured = capsys.readouterr()
     assert code == 2
     assert "NAME=VALUE" in captured.err
+
+
+def test_cli_rejects_empty_variant_file_path(capsys: Any) -> None:
+    code = main(["--variant-file", "A=", "--variant", f"B={BAD}"])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "path must not be empty" in captured.err
 
 
 def test_cli_rejects_missing_file(tmp_path: Path, capsys: Any) -> None:
@@ -236,9 +298,35 @@ def test_cli_rejects_invalid_endpoint(capsys: Any) -> None:
             f"B={BAD}",
             "--suggest",
             "--endpoint",
-            "http://user:pass@localhost/v1",
+            "http://user@localhost/v1",
         ]
     )
     captured = capsys.readouterr()
     assert code == 2
     assert "invalid rewrite settings" in captured.err
+
+
+def test_cli_rejects_non_finite_timeout(capsys: Any) -> None:
+    code = main(
+        [
+            "--variant",
+            f"A={GOOD}",
+            "--variant",
+            f"B={BAD}",
+            "--suggest",
+            "--timeout",
+            "nan",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "invalid rewrite settings" in captured.err
+
+
+def test_cli_version(capsys: Any) -> None:
+    try:
+        main(["--version"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    captured = capsys.readouterr()
+    assert f"kdp-blurb-ab {__version__}" in captured.out

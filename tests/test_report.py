@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+import pytest
+
 from kdp_blurb_ab.analysis import analyze_variant
 from kdp_blurb_ab.models import RewriteMetadata
 from kdp_blurb_ab.report import rank_variants, render_json, render_markdown, top_variants
@@ -41,6 +43,7 @@ def test_render_markdown_has_side_by_side_and_details() -> None:
     assert "# KDP Blurb A/B Comparison" in markdown
     assert "| Check | A | B |" in markdown
     assert "|:------|:--:|:--:|" in markdown
+    assert "ease" in markdown
     assert "**Top score:** **A**" in markdown
     assert "## Variant details" in markdown
     assert "### A" in markdown
@@ -99,6 +102,14 @@ def test_render_json_structure() -> None:
     assert data["variants"][1]["cliches"]["count"] > 0
     assert data["variants"][0]["rewrite_suggestion"] is None
     assert data["settings"]["score_weights"]["hook"] == 0.30
+    assert data["settings"]["readability_ideal_ease"] == [60.0, 90.0]
+
+
+def test_render_rejects_empty_variant_list() -> None:
+    with pytest.raises(ValueError, match="at least one variant"):
+        render_markdown([])
+    with pytest.raises(ValueError, match="at least one variant"):
+        render_json([])
 
 
 def test_render_json_includes_rewrite_metadata() -> None:

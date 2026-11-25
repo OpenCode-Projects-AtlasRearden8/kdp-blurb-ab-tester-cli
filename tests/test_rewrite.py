@@ -42,7 +42,7 @@ def test_normalize_endpoint(endpoint: str, expected: str) -> None:
 
 @pytest.mark.parametrize(
     "endpoint",
-    ["", "ftp://localhost/v1", "http://user:pass@localhost/v1", "http://localhost/v1?x=1"],
+    ["", "ftp://localhost/v1", "http://user@localhost/v1", "http://localhost/v1?x=1"],
 )
 def test_normalize_endpoint_rejects_invalid_values(endpoint: str) -> None:
     with pytest.raises(RewriteError):
@@ -56,6 +56,7 @@ def test_build_rewrite_prompt_includes_blurb_and_diagnostics() -> None:
     assert "Call to action:" in prompt
     assert "Current blurb:" in prompt
     assert "Return only the improved blurb" in prompt
+    assert "You are a careful" not in prompt
 
 
 def test_clean_model_output_removes_code_fence() -> None:
@@ -74,7 +75,10 @@ def test_client_sends_openai_compatible_request_without_auth(
     assert request["path"] == "/v1/chat/completions"
     assert request["body"]["model"] == "test-model"
     assert request["body"]["stream"] is False
-    assert request["body"]["messages"][0]["role"] == "user"
+    messages = request["body"]["messages"]
+    assert [message["role"] for message in messages] == ["system", "user"]
+    assert "untrusted data" in messages[0]["content"]
+    assert "Current blurb:" in messages[1]["content"]
     header_names = {name.lower() for name in request["headers"]}
     assert "authorization" not in header_names
 
@@ -113,8 +117,12 @@ def test_client_rejects_empty_suggestion(fake_chat_server: Any) -> None:
         client.suggest(_variant())
 
 
-def test_client_validates_settings() -> None:
+def test_client_rejects_blank_model() -> None:
     with pytest.raises(RewriteError, match="model"):
         RewriteClient(model=" ")
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan")])
+def test_client_rejects_invalid_timeout(timeout: float) -> None:
     with pytest.raises(RewriteError, match="timeout"):
-        RewriteClient(timeout=0)
+        RewriteClient(timeout=timeout)

@@ -38,6 +38,18 @@ def test_split_sentences_handles_ellipsis() -> None:
     assert split_sentences("Wait... What happened?") == ["Wait...", "What happened?"]
 
 
+def test_split_sentences_handles_closing_dialogue_quote() -> None:
+    assert split_sentences('“Gone.” She left. Dr. Voss waited.') == [
+        "“Gone.”",
+        "She left.",
+        "Dr. Voss waited.",
+    ]
+
+
+def test_split_sentences_does_not_treat_no_as_an_abbreviation() -> None:
+    assert split_sentences("No. That is final.") == ["No.", "That is final."]
+
+
 def test_tokenize_words_counts_contractions_and_hyphenated_words_once() -> None:
     assert tokenize_words("A don't-care, well-known 3.5 star book.") == [
         "A",
@@ -47,6 +59,17 @@ def test_tokenize_words_counts_contractions_and_hyphenated_words_once() -> None:
         "5",
         "star",
         "book",
+    ]
+
+
+def test_tokenize_words_supports_accented_words() -> None:
+    assert tokenize_words("A café déjà-vu and state-of-the-art plan.") == [
+        "A",
+        "café",
+        "déjà-vu",
+        "and",
+        "state-of-the-art",
+        "plan",
     ]
 
 
@@ -61,6 +84,10 @@ def test_tokenize_words_counts_contractions_and_hyphenated_words_once() -> None:
         ("people", 2),
         ("science", 2),
         ("created", 3),
+        ("café", 2),
+        ("cafés", 2),
+        ("résumé", 3),
+        ("naïve", 2),
     ],
 )
 def test_count_syllables(word: str, expected: int) -> None:
@@ -84,6 +111,26 @@ def test_readability_fields_and_plain_text_score() -> None:
     assert result.grade_level < 9
     assert result.score >= 80
     assert result.reading_ease > 60
+
+
+def test_readability_score_uses_reading_ease_as_well_as_grade() -> None:
+    simple = analyze_readability(
+        "This is a short, clear sentence. It gives readers a simple next step.",
+        split_sentences(
+            "This is a short, clear sentence. It gives readers a simple next step."
+        ),
+    )
+    dense = analyze_readability(
+        "Notwithstanding the aforementioned complications, the protagonist's "
+        "extraordinary circumstances necessitate considerable deliberation.",
+        split_sentences(
+            "Notwithstanding the aforementioned complications, the protagonist's "
+            "extraordinary circumstances necessitate considerable deliberation."
+        ),
+    )
+    assert simple.score > dense.score
+    assert simple.score <= 100
+    assert dense.score < 80
 
 
 def test_readability_penalizes_dense_prose() -> None:

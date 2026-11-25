@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="NAME=PATH",
-        help="Named blurb file. Repeat for each variant.",
+        help="Named blurb file. Repeat for each variant; use NAME=- for stdin.",
     )
     parser.add_argument(
         "-f",
@@ -134,6 +134,8 @@ def _split_assignment(raw: str, flag: str) -> tuple[str, str]:
 def _read_path(path_text: str) -> str:
     if path_text == "-":
         return sys.stdin.read()
+    if not path_text.strip():
+        raise UserError("path must not be empty")
     path = Path(path_text)
     if not path.exists():
         raise UserError(f"file not found: {path}")
@@ -157,12 +159,12 @@ def load_variants(args: argparse.Namespace) -> list[LoadedVariant]:
         key = name.casefold()
         if key in seen:
             raise UserError(f"duplicate variant name: {name!r}")
-        if not text.strip():
-            raise UserError(f"variant {name!r} is empty")
         if source == "stdin":
             if stdin_used:
                 raise UserError("stdin can only be used once")
             stdin_used = True
+        if not text.strip():
+            raise UserError(f"variant {name!r} is empty")
         seen.add(key)
         loaded.append(LoadedVariant(name=name, text=text, source=source))
 
@@ -180,7 +182,7 @@ def load_variants(args: argparse.Namespace) -> list[LoadedVariant]:
     for assignment in args.variant_file:
         name, path_text = _split_assignment(assignment, "--variant-file")
         text = _read_path(path_text)
-        add(name, text, path_text)
+        add(name, text, "stdin" if path_text == "-" else path_text)
 
     for assignment in args.variant:
         name, text = _split_assignment(assignment, "--variant")
@@ -276,7 +278,7 @@ def write_outputs(
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)
 
     try:
         _validate_output(args.format, args.output)
